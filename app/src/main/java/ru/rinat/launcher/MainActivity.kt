@@ -1,5 +1,6 @@
 package ru.rinat.launcher
 
+import android.animation.ObjectAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
@@ -10,6 +11,7 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -58,6 +60,10 @@ class MainActivity : Activity() {
     private lateinit var clockDate: TextView
     private lateinit var weatherView: TextView
     private lateinit var hintView: TextView
+    private lateinit var scrimView: ScrimView
+    private lateinit var glowView: GlowView
+    private var glowShown = false
+    private val menuFocusState = HashMap<String, Boolean>()
 
     private val handler = Handler(Looper.getMainLooper())
     private var menu: List<MenuItem> = emptyList()
@@ -184,23 +190,34 @@ class MainActivity : Activity() {
         root.addView(bgA, FrameLayout.LayoutParams(MATCH, MATCH))
         root.addView(bgB, FrameLayout.LayoutParams(MATCH, MATCH))
 
+        // затемнение слева под меню (ширина меню в оригинале 280dp)
+        scrimView = ScrimView(this)
+        root.addView(scrimView, FrameLayout.LayoutParams(dp(280), MATCH, Gravity.START))
+
+        // свечение за выбранным пунктом меню (250x180dp)
+        glowView = GlowView(this)
+        glowView.visibility = View.INVISIBLE
+        root.addView(glowView, FrameLayout.LayoutParams(dp(250), dp(180), Gravity.TOP or Gravity.START))
+
         // меню слева
         menuBox = LinearLayout(this)
         menuBox.orientation = LinearLayout.VERTICAL
         menuBox.gravity = Gravity.CENTER_VERTICAL
-        val mlp = FrameLayout.LayoutParams(dp(310), MATCH)
+        menuBox.clipChildren = false
+        val mlp = FrameLayout.LayoutParams(dp(200), MATCH)
         mlp.leftMargin = dp(30)
-        mlp.topMargin = dp(80)
-        mlp.bottomMargin = dp(100)
+        mlp.topMargin = dp(60)
+        mlp.bottomMargin = dp(150)
         root.addView(menuBox, mlp)
+        menuBox.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeGlow(false) }
 
         // область содержимого справа (ряд приложений / сетка)
         contentBox = FrameLayout(this)
         contentBox.clipChildren = false
         val clp = FrameLayout.LayoutParams(MATCH, MATCH)
-        clp.leftMargin = dp(350)
-        clp.topMargin = dp(130)
-        clp.bottomMargin = dp(30)
+        clp.leftMargin = dp(190)
+        clp.topMargin = dp(100)
+        clp.bottomMargin = dp(77)
         root.addView(contentBox, clp)
 
         // часы
@@ -238,16 +255,16 @@ class MainActivity : Activity() {
         hintView.setShadowLayer(8f, 0f, 2f, 0xAA000000.toInt())
         val b1 = iconButton(R.drawable.ic_settings, "Настройки лаунчера") { openLauncherSettings() }
         val b2 = iconButton(R.drawable.ic_tv, "Настройки Android") { openAndroidSettings() }
-        val blp1 = LinearLayout.LayoutParams(dp(48), dp(48))
-        blp1.rightMargin = dp(12)
-        val blp2 = LinearLayout.LayoutParams(dp(48), dp(48))
-        blp2.rightMargin = dp(14)
+        val blp1 = LinearLayout.LayoutParams(dp(40), dp(40))
+        blp1.rightMargin = dp(8)
+        val blp2 = LinearLayout.LayoutParams(dp(40), dp(40))
+        blp2.rightMargin = dp(12)
         bottom.addView(b1, blp1)
         bottom.addView(b2, blp2)
         bottom.addView(hintView, LinearLayout.LayoutParams(WRAP, WRAP))
         val bl = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START)
-        bl.leftMargin = dp(40)
-        bl.bottomMargin = dp(26)
+        bl.leftMargin = dp(38)
+        bl.bottomMargin = dp(34)
         root.addView(bottom, bl)
     }
 
@@ -259,11 +276,13 @@ class MainActivity : Activity() {
         val iv = ImageView(this)
         iv.setImageResource(res)
         iv.setColorFilter(Color.WHITE)
-        b.addView(iv, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        b.addView(iv, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
         b.setOnFocusChangeListener { v, f ->
-            v.background = if (f) circle(cfg.accent) else circle(0x33FFFFFF)
+            v.background = if (f) circle(Color.WHITE) else circle(0x33FFFFFF)
+            iv.setColorFilter(if (f) 0xFF212123.toInt() else Color.WHITE)
             hintView.text = if (f) hint else ""
-            v.animate().scaleX(if (f) 1.15f else 1f).scaleY(if (f) 1.15f else 1f).setDuration(120).start()
+            v.animate().scaleX(if (f) 1.1f else 1f).scaleY(if (f) 1.1f else 1f)
+                .setDuration(150).setInterpolator(FAST_OUT_SLOW_IN).start()
         }
         b.setOnClickListener { onClick() }
         return b
@@ -299,6 +318,7 @@ class MainActivity : Activity() {
     private fun rebuildMenu() {
         menuBox.removeAllViews()
         menuViews.clear()
+        menuFocusState.clear()
         menu = cfg.menu
         for (item in menu) {
             val row = LinearLayout(this)
@@ -306,21 +326,26 @@ class MainActivity : Activity() {
             row.gravity = Gravity.CENTER_VERTICAL
             row.isFocusable = true
             row.isClickable = true
-            row.setPadding(dp(18), 0, dp(18), 0)
+            row.clipChildren = false
+            row.setPadding(dp(9), 0, dp(9), 0)
+            // белая «таблетка» при фокусе, плавно проявляется
+            val pill = roundRect(Color.WHITE, dp(20).toFloat())
+            pill.alpha = 0
+            row.background = pill
+            row.tag = pill
 
             val icon = ImageView(this)
             icon.setImageResource(Icons.res(item.icon))
-            icon.setColorFilter(Color.WHITE)
-            row.addView(icon, LinearLayout.LayoutParams(dp(28), dp(28)))
+            icon.setColorFilter(0x80FFFFFF.toInt())
+            row.addView(icon, LinearLayout.LayoutParams(dp(24), dp(24)))
 
             val tv = TextView(this)
             tv.text = item.title
-            tv.textSize = 22f
-            tv.setTextColor(Color.WHITE)
+            tv.textSize = 18f
+            tv.setTextColor(0x80FFFFFF.toInt())
             tv.maxLines = 1
             tv.ellipsize = TextUtils.TruncateAt.END
-            tv.setPadding(dp(18), 0, 0, 0)
-            tv.setShadowLayer(8f, 0f, 2f, 0xCC000000.toInt())
+            tv.setPadding(dp(21), 0, 0, 0)
             row.addView(tv, LinearLayout.LayoutParams(0, WRAP, 1f))
 
             row.setOnFocusChangeListener { _, f ->
@@ -335,31 +360,67 @@ class MainActivity : Activity() {
                     false
                 }
             }
-            val lp = LinearLayout.LayoutParams(MATCH, dp(56))
+            val lp = LinearLayout.LayoutParams(dp(180), dp(40))
             lp.bottomMargin = dp(4)
             menuBox.addView(row, lp)
             menuViews[item.id] = row
         }
     }
 
+    /**
+     * Состояния пункта меню как в Яндекс ТВ:
+     * обычный: 50% белого; выбранный: белый жирный со свечением; в фокусе: белая таблетка с тёмным текстом.
+     */
     private fun styleMenu() {
         for ((id, row) in menuViews) {
             val focused = row.hasFocus()
             val selected = id == section
             val icon = row.getChildAt(0) as ImageView
             val tv = row.getChildAt(1) as TextView
-            val strong = focused || selected
-            tv.setTypeface(null, if (strong) Typeface.BOLD else Typeface.NORMAL)
-            tv.setTextColor(if (strong) Color.WHITE else 0xCCFFFFFF.toInt())
-            icon.alpha = if (strong) 1f else 0.8f
-            row.background = if (focused) {
-                roundRect(withAlpha(cfg.accent, 0xCC), dp(14).toFloat())
-            } else if (selected) {
-                roundRect(0x22FFFFFF, dp(14).toFloat())
-            } else {
-                null
+            val pill = row.tag as GradientDrawable
+
+            val prev = menuFocusState[id] ?: false
+            if (prev != focused) {
+                menuFocusState[id] = focused
+                val a = ObjectAnimator.ofInt(pill, "alpha", pill.alpha, if (focused) 255 else 0)
+                a.duration = 250
+                a.interpolator = FAST_OUT_SLOW_IN
+                a.start()
             }
+
+            val color = if (focused) 0xFF212123.toInt() else if (selected) Color.WHITE else 0x80FFFFFF.toInt()
+            tv.setTextColor(color)
+            icon.setColorFilter(color)
+            tv.setTypeface(null, if (focused || selected) Typeface.BOLD else Typeface.NORMAL)
+            tv.setShadowLayer(if (focused) 0f else 6f, 0f, 2f, 0xAA000000.toInt())
+            val shift = if (focused) dp(10) else if (selected) dp(14) else 0
+            tv.animate().translationX(shift.toFloat()).setDuration(250).setInterpolator(FAST_OUT_SLOW_IN).start()
         }
+        placeGlow(true)
+    }
+
+    /** Ставит свечение за выбранный пункт меню; при смене пункта плавно перемещает его. */
+    private fun placeGlow(animate: Boolean) {
+        val row = menuViews[section]
+        if (row == null || row.height == 0 || menuBox.height == 0) {
+            glowView.visibility = View.INVISIBLE
+            return
+        }
+        val gw = dp(250).toFloat()
+        val gh = dp(180).toFloat()
+        val centerY = menuBox.top + row.top + row.height / 2f
+        val iconCenterX = menuBox.left + row.left + dp(9) + dp(12).toFloat()
+        val tx = iconCenterX - 0.1f * gw
+        val ty = centerY - gh / 2f
+        glowView.visibility = View.VISIBLE
+        glowView.translationX = tx
+        if (animate && glowShown) {
+            glowView.animate().translationY(ty).setDuration(250).setInterpolator(FAST_OUT_SLOW_IN).start()
+        } else {
+            glowView.animate().cancel()
+            glowView.translationY = ty
+        }
+        glowShown = true
     }
 
     private fun onMenuFocus(item: MenuItem) {
@@ -429,9 +490,7 @@ class MainActivity : Activity() {
     }
 
     private fun tileLp(): LinearLayout.LayoutParams {
-        val lp = LinearLayout.LayoutParams(dp(144), WRAP)
-        lp.rightMargin = dp(10)
-        return lp
+        return LinearLayout.LayoutParams(dp(89), WRAP)
     }
 
     private fun makeTile(col: Int, label: String, icon: Drawable?, tint: Boolean): Tile {
@@ -442,14 +501,15 @@ class MainActivity : Activity() {
         t.isFocusable = true
         t.isClickable = true
         t.isLongClickable = true
-        t.setPadding(dp(8), dp(8), dp(8), dp(6))
+        t.setPadding(0, 0, 0, 0)
+        t.clipChildren = false
 
         val iv = ImageView(this)
-        iv.scaleType = ImageView.ScaleType.FIT_CENTER
-        iv.setPadding(dp(8), dp(8), dp(8), dp(8))
-        iv.background = roundRect(0x55000000, dp(22).toFloat())
+        iv.scaleType = ImageView.ScaleType.CENTER_CROP
+        iv.background = roundRect(0xFF212123.toInt(), dp(12).toFloat())
+        if (tint) iv.setPadding(dp(22), dp(22), dp(22), dp(22))
         iv.clipToOutline = true
-        val radius = dp(22).toFloat()
+        val radius = dp(12).toFloat()
         iv.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setRoundRect(0, 0, view.width, view.height, radius)
@@ -461,22 +521,24 @@ class MainActivity : Activity() {
             iv.setImageDrawable(d)
         }
         if (tint) iv.setColorFilter(Color.WHITE)
-        t.addView(iv, LinearLayout.LayoutParams(dp(112), dp(112)))
+        t.addView(iv, LinearLayout.LayoutParams(dp(76), dp(76)))
 
         val tv = TextView(this)
         tv.text = label
-        tv.textSize = 15f
-        tv.setTextColor(Color.WHITE)
+        tv.textSize = 13f
+        tv.setTextColor(0xCCFFFFFF.toInt())
         tv.gravity = Gravity.CENTER
         tv.maxLines = 1
         tv.ellipsize = TextUtils.TruncateAt.END
-        tv.setPadding(0, dp(8), 0, 0)
-        tv.setShadowLayer(8f, 0f, 2f, 0xCC000000.toInt())
-        t.addView(tv, LinearLayout.LayoutParams(dp(128), WRAP))
+        tv.setPadding(0, dp(6), 0, 0)
+        tv.setShadowLayer(6f, 0f, 2f, 0xAA000000.toInt())
+        t.addView(tv, LinearLayout.LayoutParams(dp(89), WRAP))
 
+        // при выборе карточка увеличивается на 10% (animation_selected_scale_factor = 110 в оригинале)
         t.setOnFocusChangeListener { v, f ->
-            v.animate().scaleX(if (f) 1.12f else 1f).scaleY(if (f) 1.12f else 1f).setDuration(120).start()
-            v.background = if (f) roundRect(0x33FFFFFF, dp(26).toFloat(), cfg.accent, dp(3)) else null
+            v.animate().scaleX(if (f) 1.1f else 1f).scaleY(if (f) 1.1f else 1f)
+                .setDuration(150).setInterpolator(FAST_OUT_SLOW_IN).start()
+            tv.setTextColor(if (f) Color.WHITE else 0xCCFFFFFF.toInt())
         }
         t.setOnKeyListener { v, code, ev ->
             if (code == KeyEvent.KEYCODE_DPAD_LEFT && ev.action == KeyEvent.ACTION_DOWN && (v as Tile).col == 0) {
@@ -525,8 +587,8 @@ class MainActivity : Activity() {
 
     private fun buildGrid(): View {
         val dm = resources.displayMetrics
-        val availDp = dm.widthPixels / dm.density - 350f - 40f - 60f
-        val cols = maxOf(3, (availDp / 154f).toInt())
+        val availDp = dm.widthPixels / dm.density - 190f - 30f - 60f
+        val cols = maxOf(3, (availDp / 89f).toInt())
         val sv = ScrollView(this)
         sv.isVerticalScrollBarEnabled = false
         sv.clipChildren = false
@@ -556,6 +618,7 @@ class MainActivity : Activity() {
         sv.addView(lin, FrameLayout.LayoutParams(WRAP, WRAP))
         val lp = FrameLayout.LayoutParams(WRAP, MATCH, Gravity.TOP or Gravity.START)
         lp.bottomMargin = dp(10)
+        lp.leftMargin = dp(30)
         sv.layoutParams = lp
         return sv
     }
@@ -858,6 +921,7 @@ class MainActivity : Activity() {
     private fun applyBackground() {
         handler.removeCallbacks(wpRunnable)
         root.background = buildBg(this, cfg)
+        scrimView.visibility = if (cfg.leftScrim) View.VISIBLE else View.GONE
         wpFiles = Wallpapers.list(this)
         if (cfg.bgMode == 0 && wpFiles.isNotEmpty()) {
             if (wpCurrent < 0 || wpCurrent >= wpFiles.size) wpCurrent = pickNext(-1)
@@ -910,7 +974,7 @@ class MainActivity : Activity() {
                     } else {
                         bgB.setImageBitmap(bmp)
                         bgB.alpha = 0f
-                        bgB.animate().alpha(1f).setDuration(900).withEndAction {
+                        bgB.animate().alpha(1f).setDuration(500).withEndAction {
                             if (gen == wpGen) {
                                 bgA.setImageBitmap(bmp)
                                 bgB.alpha = 0f

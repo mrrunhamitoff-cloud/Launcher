@@ -148,6 +148,10 @@ class SettingsActivity : Activity() {
                 render()
             }
         }
+        row("Затемнение слева под меню", onoff(cfg.leftScrim)) {
+            cfg.leftScrim = !cfg.leftScrim
+            render()
+        }
         row("Порядок смены", if (cfg.randomOrder) "Случайный" else "По порядку") {
             choose("Порядок смены", listOf("Случайный", "По порядку"), if (cfg.randomOrder) 0 else 1) {
                 cfg.randomOrder = it == 0

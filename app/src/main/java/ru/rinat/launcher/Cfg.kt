@@ -38,6 +38,11 @@ class Cfg(ctx: Context) {
         get() = sp.getInt("bgMode", 0)
         set(v) { sp.edit().putInt("bgMode", v).apply() }
 
+    /** Затемнение слева под меню (как в Яндекс ТВ) */
+    var leftScrim: Boolean
+        get() = sp.getBoolean("leftScrim", true)
+        set(v) { sp.edit().putBoolean("leftScrim", v).apply() }
+
     var autoChange: Boolean
         get() = sp.getBoolean("autoChange", true)
         set(v) { sp.edit().putBoolean("autoChange", v).apply() }
